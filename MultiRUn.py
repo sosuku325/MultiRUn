@@ -1,13 +1,19 @@
 import subprocess
 import sys
+import time
 
 program = ["a.py","i.py"]
+proc = []
 
 for programs in program:
     print(f"start{programs}")
-    subprocess.Popen([sys.executable, programs])
+    process = subprocess.Popen([sys.executable, programs])
+    proc.append(process)
     
 
-
-print("done")
-    
+while True:
+    for  process in proc:
+        if process.poll() is not None:
+            print("proc has stop")
+            
+        time.sleep(1)
