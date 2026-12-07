@@ -12,8 +12,10 @@ for programs in program:
     
 
 while True:
-    for  process in proc:
+    for  process in proc[:]:
         if process.poll() is not None:
             print("proc has stop")
             
-        time.sleep(1)
+            
+    time.sleep(1)
+    print("done")
