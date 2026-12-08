@@ -18,6 +18,7 @@ _ANSI_COLORS = (
     "\033[34m",
     "\033[31m",
 )
+_LOG_LOCK = threading.Lock()
 
 
 def _script_name(script):
@@ -55,10 +56,16 @@ def _color_enabled(no_color=False):
     return True
 
 
-def _log(message, name=None, use_color=False):
+def _log(message, name=None, use_color=False, log_file=None):
+    timestamp = time.strftime("%H:%M:%S")
+    console_message = message
     if use_color and name is not None:
-        message = f"{_color_for(name)}{message}{_ANSI_RESET}"
-    print(f"[{time.strftime('%H:%M:%S')}] {message}")
+        console_message = f"{_color_for(name)}{message}{_ANSI_RESET}"
+    with _LOG_LOCK:
+        print(f"[{timestamp}] {console_message}")
+        if log_file is not None:
+            log_file.write(f"[{timestamp}] {message}\n")
+            log_file.flush()
 
 
 def _request_stop(process):
@@ -79,6 +86,7 @@ class ProcessManager:
         max_concurrent=0,
         shutdown_timeout=5,
         no_color=False,
+        log_file=None,
     ):
         self.scripts = list(scripts)
         self.auto_restart = auto_restart
@@ -88,11 +96,21 @@ class ProcessManager:
         self.max_concurrent = max_concurrent
         self.shutdown_timeout = shutdown_timeout
         self.use_color = _color_enabled(no_color)
+        self.log_file = open(log_file, "a", encoding="utf-8") if log_file is not None else None
         self.processes = {}
         self.pending_restarts = {}
         self.restart_counts = {}
         self.queue = []
         self.output_threads = {}
+
+    def close(self):
+        with _LOG_LOCK:
+            if self.log_file is not None:
+                self.log_file.close()
+                self.log_file = None
+
+    def _write_log(self, message, name=None):
+        _log(message, name=name, use_color=self.use_color, log_file=self.log_file)
 
     def start_all(self):
         if not self.max_concurrent:
@@ -114,7 +132,7 @@ class ProcessManager:
         if self.is_running(script):
             return
         name = _script_name(script)
-        _log(f"[multirun] start {name}", name=name, use_color=self.use_color)
+        self._write_log(f"[multirun] start {name}", name=name)
         process = subprocess.Popen(
             [sys.executable, "-u", script],
             stdout=subprocess.PIPE,
@@ -132,7 +150,7 @@ class ProcessManager:
     def _forward_output(self, script, process):
         name = _script_name(script)
         for line in process.stdout:
-            _log(f"[{name}] {line.rstrip()}", name=name, use_color=self.use_color)
+            self._write_log(f"[{name}] {line.rstrip()}", name=name)
         process.stdout.close()
 
     def _join_output(self, script):
@@ -158,10 +176,10 @@ class ProcessManager:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
-            _log(f"[multirun] force killed {name}", name=name, use_color=self.use_color)
+            self._write_log(f"[multirun] force killed {name}", name=name)
 
         self._join_output(script)
-        _log(f"[multirun] stop {name}", name=name, use_color=self.use_color)
+        self._write_log(f"[multirun] stop {name}", name=name)
 
     def restart(self, script):
         self.stop(script)
@@ -187,12 +205,12 @@ class ProcessManager:
             if self.processes or self.pending_restarts or self.queue:
                 time.sleep(POLL_INTERVAL)
 
-        _log("[multirun] all processes finished")
+        self._write_log("[multirun] all processes finished")
 
     def _handle_exit(self, script, exit_code):
         self._join_output(script)
         name = _script_name(script)
-        _log(f"[multirun] {name} exited (exit code: {exit_code})", name=name, use_color=self.use_color)
+        self._write_log(f"[multirun] {name} exited (exit code: {exit_code})", name=name)
         del self.processes[script]
 
         if exit_code != 0 and self.kill_others_on_failure:
@@ -204,10 +222,9 @@ class ProcessManager:
 
         count = self.restart_counts.get(script, 0) + 1
         if self.max_restarts and count > self.max_restarts:
-            _log(
+            self._write_log(
                 f"[multirun] {name} reached restart limit ({self.max_restarts})",
                 name=name,
-                use_color=self.use_color,
             )
             return
 

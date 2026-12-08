@@ -37,6 +37,7 @@ class ProcessManagerTest(unittest.TestCase):
     def tearDown(self):
         for script in list(self.manager.processes):
             self.manager.stop(script)
+        self.manager.close()
 
     def create_script(self, name, body):
         path = Path(self.temp_dir.name) / name
@@ -126,6 +127,41 @@ class ProcessManagerTest(unittest.TestCase):
             self.manager.monitor()
 
         self.assertNotIn("\x1b[", output.getvalue())
+
+    def test_log_file_captures_plain_log_lines(self):
+        log_path = Path(self.temp_dir.name) / "multirun.log"
+        script = self.create_script("logged.py", "print('hello')\n")
+        with mock.patch.object(mgr, "_color_enabled", return_value=True):
+            self.manager = ProcessManager([script], log_file=str(log_path))
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.manager.start_all()
+            self.manager.monitor()
+        self.manager.close()
+
+        log_text = log_path.read_text(encoding="utf-8")
+        self.assertIn("[multirun] start logged.py", log_text)
+        self.assertIn("[logged.py] hello", log_text)
+        self.assertIn("exit code: 0", log_text)
+        self.assertRegex(log_text, r"\[\d{2}:\d{2}:\d{2}\] \[logged.py\] hello")
+        self.assertNotIn("\x1b[", log_text)
+        color = mgr._color_for("logged.py")
+        self.assertIn(f"{color}[logged.py] hello{mgr._ANSI_RESET}", output.getvalue())
+
+    def test_log_file_appends_to_existing_content(self):
+        log_path = Path(self.temp_dir.name) / "multirun.log"
+        log_path.write_text("existing line\n", encoding="utf-8")
+        script = self.create_script("appended.py", "print('hello')\n")
+        self.manager = ProcessManager([script], log_file=str(log_path))
+
+        self.manager.start_all()
+        self.manager.monitor()
+        self.manager.close()
+
+        log_text = log_path.read_text(encoding="utf-8")
+        self.assertTrue(log_text.startswith("existing line\n"))
+        self.assertIn("[appended.py] hello", log_text)
 
     def test_stop_terminates_running_script(self):
         script = self.create_script("sleep.py", "import time\ntime.sleep(30)\n")
