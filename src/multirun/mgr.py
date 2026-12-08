@@ -13,8 +13,9 @@ def _script_name(script):
 class ProcessManager:
     """Start, monitor, stop, and restart a set of child scripts."""
 
-    def __init__(self, scripts):
+    def __init__(self, scripts, auto_restart=False):
         self.scripts = list(scripts)
+        self.auto_restart = auto_restart
         self.processes = {}
 
     def start_all(self):
@@ -48,10 +49,16 @@ class ProcessManager:
             for script in list(self.processes):
                 exit_code = self.processes[script].poll()
                 if exit_code is not None:
-                    print(f"[multirun] {_script_name(script)} exited (exit code: {exit_code})")
-                    del self.processes[script]
+                    self._handle_exit(script, exit_code)
 
             if self.processes:
                 time.sleep(POLL_INTERVAL)
 
         print("[multirun] all processes finished")
+
+    def _handle_exit(self, script, exit_code):
+        print(f"[multirun] {_script_name(script)} exited (exit code: {exit_code})")
+        if self.auto_restart:
+            self.start(script)
+        else:
+            del self.processes[script]
