@@ -6,11 +6,17 @@ import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from multirun import mgr
 from multirun.mgr import ProcessManager
+
+
+class _TtyStringIO(io.StringIO):
+    def isatty(self):
+        return True
 
 
 class ProcessManagerTest(unittest.TestCase):
@@ -84,6 +90,42 @@ class ProcessManagerTest(unittest.TestCase):
         self.assertIn("[out.py] hello", output.getvalue())
         self.assertIn("[out.py] oops", output.getvalue())
         self.assertRegex(output.getvalue(), r"\[\d{2}:\d{2}:\d{2}\] \[out.py\] hello")
+
+    def test_color_detection_respects_tty_and_no_color(self):
+        with redirect_stdout(_TtyStringIO()):
+            with mock.patch.object(mgr, "_enable_windows_ansi", return_value=True):
+                self.assertTrue(mgr._color_enabled())
+            self.assertFalse(mgr._color_enabled(no_color=True))
+
+    def test_color_for_is_deterministic(self):
+        self.assertEqual(mgr._color_for("out.py"), mgr._color_for("out.py"))
+        self.assertIn(mgr._color_for("out.py"), mgr._ANSI_COLORS)
+
+    def test_logs_use_process_color(self):
+        script = self.create_script("colored.py", "print('hello')\n")
+        with mock.patch.object(mgr, "_color_enabled", return_value=True):
+            self.manager = ProcessManager([script])
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.manager.start_all()
+            self.manager.monitor()
+
+        color = mgr._color_for("colored.py")
+        text = output.getvalue()
+        self.assertIn(f"{color}[multirun] start colored.py{mgr._ANSI_RESET}", text)
+        self.assertIn(f"{color}[colored.py] hello{mgr._ANSI_RESET}", text)
+
+    def test_logs_have_no_ansi_codes_without_color(self):
+        script = self.create_script("plain.py", "print('hello')\n")
+        self.manager = ProcessManager([script])
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.manager.start_all()
+            self.manager.monitor()
+
+        self.assertNotIn("\x1b[", output.getvalue())
 
     def test_stop_terminates_running_script(self):
         script = self.create_script("sleep.py", "import time\ntime.sleep(30)\n")

@@ -3,17 +3,61 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from pathlib import PurePath
 
 POLL_INTERVAL = 1
 CREATE_NEW_PROCESS_GROUP = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+_ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
+_ANSI_RESET = "\033[0m"
+_ANSI_COLORS = (
+    "\033[36m",
+    "\033[32m",
+    "\033[33m",
+    "\033[35m",
+    "\033[34m",
+    "\033[31m",
+)
 
 
 def _script_name(script):
     return PurePath(script).name
 
 
-def _log(message):
+def _color_for(name):
+    return _ANSI_COLORS[zlib.crc32(name.encode("utf-8")) % len(_ANSI_COLORS)]
+
+
+def _enable_windows_ansi():
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)
+        mode = ctypes.c_uint32()
+        if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            return False
+        if mode.value & _ENABLE_VIRTUAL_TERMINAL_PROCESSING:
+            return True
+        return bool(kernel32.SetConsoleMode(handle, mode.value | _ENABLE_VIRTUAL_TERMINAL_PROCESSING))
+    except (AttributeError, OSError):
+        return False
+
+
+def _color_enabled(no_color=False):
+    if no_color:
+        return False
+    isatty = getattr(sys.stdout, "isatty", None)
+    if isatty is None or not isatty():
+        return False
+    if sys.platform == "win32":
+        return _enable_windows_ansi()
+    return True
+
+
+def _log(message, name=None, use_color=False):
+    if use_color and name is not None:
+        message = f"{_color_for(name)}{message}{_ANSI_RESET}"
     print(f"[{time.strftime('%H:%M:%S')}] {message}")
 
 
@@ -34,6 +78,7 @@ class ProcessManager:
         kill_others_on_failure=False,
         max_concurrent=0,
         shutdown_timeout=5,
+        no_color=False,
     ):
         self.scripts = list(scripts)
         self.auto_restart = auto_restart
@@ -42,6 +87,7 @@ class ProcessManager:
         self.kill_others_on_failure = kill_others_on_failure
         self.max_concurrent = max_concurrent
         self.shutdown_timeout = shutdown_timeout
+        self.use_color = _color_enabled(no_color)
         self.processes = {}
         self.pending_restarts = {}
         self.restart_counts = {}
@@ -67,7 +113,8 @@ class ProcessManager:
         self.pending_restarts.pop(script, None)
         if self.is_running(script):
             return
-        _log(f"[multirun] start {_script_name(script)}")
+        name = _script_name(script)
+        _log(f"[multirun] start {name}", name=name, use_color=self.use_color)
         process = subprocess.Popen(
             [sys.executable, "-u", script],
             stdout=subprocess.PIPE,
@@ -85,7 +132,7 @@ class ProcessManager:
     def _forward_output(self, script, process):
         name = _script_name(script)
         for line in process.stdout:
-            _log(f"[{name}] {line.rstrip()}")
+            _log(f"[{name}] {line.rstrip()}", name=name, use_color=self.use_color)
         process.stdout.close()
 
     def _join_output(self, script):
@@ -100,6 +147,7 @@ class ProcessManager:
         if process is None or process.poll() is not None:
             return
 
+        name = _script_name(script)
         try:
             _request_stop(process)
         except OSError:
@@ -110,10 +158,10 @@ class ProcessManager:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
-            _log(f"[multirun] force killed {_script_name(script)}")
+            _log(f"[multirun] force killed {name}", name=name, use_color=self.use_color)
 
         self._join_output(script)
-        _log(f"[multirun] stop {_script_name(script)}")
+        _log(f"[multirun] stop {name}", name=name, use_color=self.use_color)
 
     def restart(self, script):
         self.stop(script)
@@ -143,7 +191,8 @@ class ProcessManager:
 
     def _handle_exit(self, script, exit_code):
         self._join_output(script)
-        _log(f"[multirun] {_script_name(script)} exited (exit code: {exit_code})")
+        name = _script_name(script)
+        _log(f"[multirun] {name} exited (exit code: {exit_code})", name=name, use_color=self.use_color)
         del self.processes[script]
 
         if exit_code != 0 and self.kill_others_on_failure:
@@ -155,7 +204,11 @@ class ProcessManager:
 
         count = self.restart_counts.get(script, 0) + 1
         if self.max_restarts and count > self.max_restarts:
-            _log(f"[multirun] {_script_name(script)} reached restart limit ({self.max_restarts})")
+            _log(
+                f"[multirun] {name} reached restart limit ({self.max_restarts})",
+                name=name,
+                use_color=self.use_color,
+            )
             return
 
         self.restart_counts[script] = count
