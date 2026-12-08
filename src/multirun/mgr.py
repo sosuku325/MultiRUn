@@ -11,18 +11,24 @@ def _script_name(script):
 
 
 class ProcessManager:
-    def __init__(self, scripts, auto_restart=False, restart_delay=0):
+    def __init__(self, scripts, auto_restart=False, restart_delay=0, max_restarts=0):
         self.scripts = list(scripts)
         self.auto_restart = auto_restart
         self.restart_delay = restart_delay
+        self.max_restarts = max_restarts
         self.processes = {}
         self.pending_restarts = {}
+        self.restart_counts = {}
 
     def start_all(self):
         for script in self.scripts:
             self.start(script)
 
     def start(self, script):
+        self.restart_counts.pop(script, None)
+        self._spawn(script)
+
+    def _spawn(self, script):
         self.pending_restarts.pop(script, None)
         if self.is_running(script):
             return
@@ -30,6 +36,7 @@ class ProcessManager:
         self.processes[script] = subprocess.Popen([sys.executable, script])
 
     def stop(self, script):
+        self.restart_counts.pop(script, None)
         self.pending_restarts.pop(script, None)
         process = self.processes.pop(script, None)
         if process is None or process.poll() is not None:
@@ -63,12 +70,20 @@ class ProcessManager:
     def _handle_exit(self, script, exit_code):
         print(f"[multirun] {_script_name(script)} exited (exit code: {exit_code})")
         del self.processes[script]
-        if self.auto_restart:
-            self.pending_restarts[script] = time.monotonic() + self.restart_delay
+        if not self.auto_restart:
+            return
+
+        count = self.restart_counts.get(script, 0) + 1
+        if self.max_restarts and count > self.max_restarts:
+            print(f"[multirun] {_script_name(script)} reached restart limit ({self.max_restarts})")
+            return
+
+        self.restart_counts[script] = count
+        self.pending_restarts[script] = time.monotonic() + self.restart_delay
 
     def _start_due_restarts(self):
         now = time.monotonic()
         for script, due_at in list(self.pending_restarts.items()):
             if due_at <= now:
                 del self.pending_restarts[script]
-                self.start(script)
+                self._spawn(script)

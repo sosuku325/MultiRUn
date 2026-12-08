@@ -143,6 +143,24 @@ class ProcessManagerTest(unittest.TestCase):
         self.assertGreaterEqual(len(timestamps), 2)
         self.assertGreaterEqual(timestamps[1] - timestamps[0], 0.25)
 
+    def test_auto_restart_stops_at_limit(self):
+        marker = Path(self.temp_dir.name) / "runs.txt"
+        script = self.create_script(
+            "limited.py",
+            f"with open({str(marker)!r}, 'a', encoding='utf-8') as file:\n"
+            "    file.write('x')\n",
+        )
+        self.manager = ProcessManager([script], auto_restart=True, max_restarts=2)
+        self.manager.start_all()
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.manager.monitor()
+
+        self.assertIn("restart limit (2)", output.getvalue())
+        self.assertEqual(len(marker.read_text(encoding="utf-8")), 3)
+        self.assertEqual(self.manager.processes, {})
+
 
 if __name__ == "__main__":
     unittest.main()
