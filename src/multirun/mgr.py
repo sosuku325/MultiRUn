@@ -1,13 +1,22 @@
+import signal
 import subprocess
 import sys
 import time
 from pathlib import PurePath
 
 POLL_INTERVAL = 1
+CREATE_NEW_PROCESS_GROUP = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
 
 
 def _script_name(script):
     return PurePath(script).name
+
+
+def _request_stop(process):
+    if sys.platform == "win32":
+        process.send_signal(signal.CTRL_BREAK_EVENT)
+    else:
+        process.terminate()
 
 
 class ProcessManager:
@@ -19,6 +28,7 @@ class ProcessManager:
         max_restarts=0,
         kill_others_on_failure=False,
         max_concurrent=0,
+        shutdown_timeout=5,
     ):
         self.scripts = list(scripts)
         self.auto_restart = auto_restart
@@ -26,6 +36,7 @@ class ProcessManager:
         self.max_restarts = max_restarts
         self.kill_others_on_failure = kill_others_on_failure
         self.max_concurrent = max_concurrent
+        self.shutdown_timeout = shutdown_timeout
         self.processes = {}
         self.pending_restarts = {}
         self.restart_counts = {}
@@ -51,7 +62,10 @@ class ProcessManager:
         if self.is_running(script):
             return
         print(f"[multirun] start {_script_name(script)}")
-        self.processes[script] = subprocess.Popen([sys.executable, script])
+        self.processes[script] = subprocess.Popen(
+            [sys.executable, script],
+            creationflags=CREATE_NEW_PROCESS_GROUP,
+        )
 
     def stop(self, script):
         self.restart_counts.pop(script, None)
@@ -59,8 +73,19 @@ class ProcessManager:
         process = self.processes.pop(script, None)
         if process is None or process.poll() is not None:
             return
-        process.terminate()
-        process.wait()
+
+        try:
+            _request_stop(process)
+        except OSError:
+            process.terminate()
+
+        try:
+            process.wait(timeout=self.shutdown_timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            print(f"[multirun] force killed {_script_name(script)}")
+
         print(f"[multirun] stop {_script_name(script)}")
 
     def restart(self, script):

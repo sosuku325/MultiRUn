@@ -203,6 +203,71 @@ class ProcessManagerTest(unittest.TestCase):
         self.assertLessEqual(max_seen, 2)
         self.assertEqual(self.manager.queue, [])
 
+    def test_stop_allows_graceful_exit(self):
+        marker = Path(self.temp_dir.name) / "cleaned.txt"
+        ready = Path(self.temp_dir.name) / "ready.txt"
+        script = self.create_script(
+            "graceful.py",
+            "import signal\n"
+            "import time\n"
+            "stopped = []\n"
+            "def handle(signum, frame):\n"
+            f"    with open({str(marker)!r}, 'w', encoding='utf-8') as file:\n"
+            "        file.write('cleaned')\n"
+            "    stopped.append(True)\n"
+            "signal.signal(signal.SIGTERM, handle)\n"
+            "if hasattr(signal, 'SIGBREAK'):\n"
+            "    signal.signal(signal.SIGBREAK, handle)\n"
+            f"with open({str(ready)!r}, 'w', encoding='utf-8') as file:\n"
+            "    file.write('ready')\n"
+            "while not stopped:\n"
+            "    time.sleep(0.05)\n",
+        )
+        self.manager = ProcessManager([script], shutdown_timeout=5)
+        self.manager.start_all()
+        self._wait_for_file(ready)
+
+        self.manager.stop(script)
+
+        self.assertEqual(marker.read_text(encoding="utf-8"), "cleaned")
+        self.assertEqual(self.manager.processes, {})
+
+    def test_stop_forces_kill_after_timeout(self):
+        ready = Path(self.temp_dir.name) / "ready.txt"
+        script = self.create_script(
+            "stubborn.py",
+            "import signal\n"
+            "import time\n"
+            "def ignore(signum, frame):\n"
+            "    pass\n"
+            "signal.signal(signal.SIGTERM, ignore)\n"
+            "if hasattr(signal, 'SIGBREAK'):\n"
+            "    signal.signal(signal.SIGBREAK, ignore)\n"
+            f"with open({str(ready)!r}, 'w', encoding='utf-8') as file:\n"
+            "    file.write('ready')\n"
+            "while True:\n"
+            "    time.sleep(0.05)\n",
+        )
+        self.manager = ProcessManager([script], shutdown_timeout=0.2)
+        self.manager.start_all()
+        self._wait_for_file(ready)
+        process = self.manager.processes[script]
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.manager.stop(script)
+
+        self.assertIsNotNone(process.poll())
+        self.assertIn("force killed", output.getvalue())
+
+    def _wait_for_file(self, path, timeout=5):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if path.exists():
+                return
+            time.sleep(0.01)
+        self.fail(f"timed out waiting for {path.name}")
+
 
 if __name__ == "__main__":
     unittest.main()
