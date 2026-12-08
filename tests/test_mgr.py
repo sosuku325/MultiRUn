@@ -1,0 +1,93 @@
+import io
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from multirun import mgr
+from multirun.mgr import ProcessManager
+
+
+class ProcessManagerTest(unittest.TestCase):
+    def setUp(self):
+        self.log_capture = redirect_stdout(io.StringIO())
+        self.log_capture.__enter__()
+        self.addCleanup(self.log_capture.__exit__, None, None, None)
+
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+
+        self.original_poll_interval = mgr.POLL_INTERVAL
+        mgr.POLL_INTERVAL = 0.05
+        self.addCleanup(setattr, mgr, "POLL_INTERVAL", self.original_poll_interval)
+
+        self.manager = ProcessManager([])
+
+    def tearDown(self):
+        for script in list(self.manager.processes):
+            self.manager.stop(script)
+
+    def create_script(self, name, body):
+        path = Path(self.temp_dir.name) / name
+        path.write_text(body)
+        return str(path)
+
+    def test_start_launches_script(self):
+        script = self.create_script("sleep.py", "import time\ntime.sleep(30)\n")
+
+        self.manager.start(script)
+
+        self.assertTrue(self.manager.is_running(script))
+
+    def test_start_all_launches_multiple_scripts(self):
+        first = self.create_script("first.py", "import time\ntime.sleep(30)\n")
+        second = self.create_script("second.py", "import time\ntime.sleep(30)\n")
+        self.manager = ProcessManager([first, second])
+
+        self.manager.start_all()
+
+        self.assertTrue(self.manager.is_running(first))
+        self.assertTrue(self.manager.is_running(second))
+        self.assertEqual(len(self.manager.processes), 2)
+
+    def test_monitor_reports_exit_code(self):
+        script = self.create_script("exit7.py", "raise SystemExit(7)\n")
+        self.manager = ProcessManager([script])
+        self.manager.start_all()
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.manager.monitor()
+
+        self.assertIn("exit code: 7", output.getvalue())
+        self.assertEqual(self.manager.processes, {})
+
+    def test_stop_terminates_running_script(self):
+        script = self.create_script("sleep.py", "import time\ntime.sleep(30)\n")
+        self.manager.start(script)
+        process = self.manager.processes[script]
+
+        self.manager.stop(script)
+
+        self.assertIsNotNone(process.poll())
+        self.assertNotIn(script, self.manager.processes)
+
+    def test_restart_replaces_running_process(self):
+        script = self.create_script("sleep.py", "import time\ntime.sleep(30)\n")
+        self.manager.start(script)
+        old_process = self.manager.processes[script]
+
+        self.manager.restart(script)
+
+        new_process = self.manager.processes[script]
+        self.assertIsNot(old_process, new_process)
+        self.assertIsNotNone(old_process.poll())
+        self.assertTrue(self.manager.is_running(script))
+        self.assertEqual(len(self.manager.processes), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
