@@ -11,8 +11,6 @@ def _script_name(script):
 
 
 class ProcessManager:
-    """Start, monitor, stop, and restart a set of child scripts."""
-
     def __init__(self, scripts, auto_restart=False, restart_delay=0):
         self.scripts = list(scripts)
         self.auto_restart = auto_restart
