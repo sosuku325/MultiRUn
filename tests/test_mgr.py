@@ -161,6 +161,22 @@ class ProcessManagerTest(unittest.TestCase):
         self.assertEqual(len(marker.read_text(encoding="utf-8")), 3)
         self.assertEqual(self.manager.processes, {})
 
+    def test_failure_stops_other_processes(self):
+        failing = self.create_script("failing.py", "raise SystemExit(1)\n")
+        sleeper = self.create_script("sleeper.py", "import time\ntime.sleep(30)\n")
+        self.manager = ProcessManager([failing, sleeper], kill_others_on_failure=True)
+        self.manager.start_all()
+        sleeper_process = self.manager.processes[sleeper]
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.manager.monitor()
+
+        self.assertIsNotNone(sleeper_process.poll())
+        self.assertEqual(self.manager.processes, {})
+        self.assertEqual(self.manager.pending_restarts, {})
+        self.assertIn("exit code: 1", output.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

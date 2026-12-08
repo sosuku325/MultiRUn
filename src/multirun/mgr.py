@@ -11,11 +11,19 @@ def _script_name(script):
 
 
 class ProcessManager:
-    def __init__(self, scripts, auto_restart=False, restart_delay=0, max_restarts=0):
+    def __init__(
+        self,
+        scripts,
+        auto_restart=False,
+        restart_delay=0,
+        max_restarts=0,
+        kill_others_on_failure=False,
+    ):
         self.scripts = list(scripts)
         self.auto_restart = auto_restart
         self.restart_delay = restart_delay
         self.max_restarts = max_restarts
+        self.kill_others_on_failure = kill_others_on_failure
         self.processes = {}
         self.pending_restarts = {}
         self.restart_counts = {}
@@ -56,7 +64,10 @@ class ProcessManager:
     def monitor(self):
         while self.processes or self.pending_restarts:
             for script in list(self.processes):
-                exit_code = self.processes[script].poll()
+                process = self.processes.get(script)
+                if process is None:
+                    continue
+                exit_code = process.poll()
                 if exit_code is not None:
                     self._handle_exit(script, exit_code)
 
@@ -70,6 +81,11 @@ class ProcessManager:
     def _handle_exit(self, script, exit_code):
         print(f"[multirun] {_script_name(script)} exited (exit code: {exit_code})")
         del self.processes[script]
+
+        if exit_code != 0 and self.kill_others_on_failure:
+            self._stop_others()
+            return
+
         if not self.auto_restart:
             return
 
@@ -80,6 +96,11 @@ class ProcessManager:
 
         self.restart_counts[script] = count
         self.pending_restarts[script] = time.monotonic() + self.restart_delay
+
+    def _stop_others(self):
+        self.pending_restarts.clear()
+        for script in list(self.processes):
+            self.stop(script)
 
     def _start_due_restarts(self):
         now = time.monotonic()
