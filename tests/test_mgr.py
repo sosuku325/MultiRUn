@@ -173,6 +173,19 @@ class ProcessManagerTest(unittest.TestCase):
         self.assertIsNotNone(process.poll())
         self.assertNotIn(script, self.manager.processes)
 
+    def test_stop_joins_output_when_process_already_exited(self):
+        script = self.create_script("quick.py", "print('done')\n")
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.manager.start(script)
+            process = self.manager.processes[script]
+            process.wait()
+            self.manager.stop(script)
+
+        self.assertNotIn(script, self.manager.output_threads)
+        self.assertIn("[quick.py] done", output.getvalue())
+
     def test_restart_replaces_running_process(self):
         script = self.create_script("sleep.py", "import time\ntime.sleep(30)\n")
         self.manager.start(script)

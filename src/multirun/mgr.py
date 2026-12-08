@@ -162,7 +162,10 @@ class ProcessManager:
         self.restart_counts.pop(script, None)
         self.pending_restarts.pop(script, None)
         process = self.processes.pop(script, None)
-        if process is None or process.poll() is not None:
+        if process is None:
+            return
+        if process.poll() is not None:
+            self._join_output(script)
             return
 
         name = _script_name(script)
