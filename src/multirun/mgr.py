@@ -13,6 +13,10 @@ def _script_name(script):
     return PurePath(script).name
 
 
+def _log(message):
+    print(f"[{time.strftime('%H:%M:%S')}] {message}")
+
+
 def _request_stop(process):
     if sys.platform == "win32":
         process.send_signal(signal.CTRL_BREAK_EVENT)
@@ -63,7 +67,7 @@ class ProcessManager:
         self.pending_restarts.pop(script, None)
         if self.is_running(script):
             return
-        print(f"[multirun] start {_script_name(script)}")
+        _log(f"[multirun] start {_script_name(script)}")
         process = subprocess.Popen(
             [sys.executable, "-u", script],
             stdout=subprocess.PIPE,
@@ -81,7 +85,7 @@ class ProcessManager:
     def _forward_output(self, script, process):
         name = _script_name(script)
         for line in process.stdout:
-            print(f"[{name}] {line.rstrip()}")
+            _log(f"[{name}] {line.rstrip()}")
         process.stdout.close()
 
     def _join_output(self, script):
@@ -106,10 +110,10 @@ class ProcessManager:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
-            print(f"[multirun] force killed {_script_name(script)}")
+            _log(f"[multirun] force killed {_script_name(script)}")
 
         self._join_output(script)
-        print(f"[multirun] stop {_script_name(script)}")
+        _log(f"[multirun] stop {_script_name(script)}")
 
     def restart(self, script):
         self.stop(script)
@@ -135,11 +139,11 @@ class ProcessManager:
             if self.processes or self.pending_restarts or self.queue:
                 time.sleep(POLL_INTERVAL)
 
-        print("[multirun] all processes finished")
+        _log("[multirun] all processes finished")
 
     def _handle_exit(self, script, exit_code):
         self._join_output(script)
-        print(f"[multirun] {_script_name(script)} exited (exit code: {exit_code})")
+        _log(f"[multirun] {_script_name(script)} exited (exit code: {exit_code})")
         del self.processes[script]
 
         if exit_code != 0 and self.kill_others_on_failure:
@@ -151,7 +155,7 @@ class ProcessManager:
 
         count = self.restart_counts.get(script, 0) + 1
         if self.max_restarts and count > self.max_restarts:
-            print(f"[multirun] {_script_name(script)} reached restart limit ({self.max_restarts})")
+            _log(f"[multirun] {_script_name(script)} reached restart limit ({self.max_restarts})")
             return
 
         self.restart_counts[script] = count

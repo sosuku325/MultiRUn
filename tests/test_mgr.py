@@ -83,6 +83,7 @@ class ProcessManagerTest(unittest.TestCase):
 
         self.assertIn("[out.py] hello", output.getvalue())
         self.assertIn("[out.py] oops", output.getvalue())
+        self.assertRegex(output.getvalue(), r"\[\d{2}:\d{2}:\d{2}\] \[out.py\] hello")
 
     def test_stop_terminates_running_script(self):
         script = self.create_script("sleep.py", "import time\ntime.sleep(30)\n")
