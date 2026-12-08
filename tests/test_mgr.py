@@ -67,6 +67,23 @@ class ProcessManagerTest(unittest.TestCase):
         self.assertIn("exit code: 7", output.getvalue())
         self.assertEqual(self.manager.processes, {})
 
+    def test_child_output_is_prefixed(self):
+        script = self.create_script(
+            "out.py",
+            "import sys\n"
+            "print('hello')\n"
+            "print('oops', file=sys.stderr)\n",
+        )
+        self.manager = ProcessManager([script])
+        self.manager.start_all()
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.manager.monitor()
+
+        self.assertIn("[out.py] hello", output.getvalue())
+        self.assertIn("[out.py] oops", output.getvalue())
+
     def test_stop_terminates_running_script(self):
         script = self.create_script("sleep.py", "import time\ntime.sleep(30)\n")
         self.manager.start(script)

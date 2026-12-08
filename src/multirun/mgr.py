@@ -1,6 +1,7 @@
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import PurePath
 
@@ -41,6 +42,7 @@ class ProcessManager:
         self.pending_restarts = {}
         self.restart_counts = {}
         self.queue = []
+        self.output_threads = {}
 
     def start_all(self):
         if not self.max_concurrent:
@@ -62,10 +64,30 @@ class ProcessManager:
         if self.is_running(script):
             return
         print(f"[multirun] start {_script_name(script)}")
-        self.processes[script] = subprocess.Popen(
-            [sys.executable, script],
+        process = subprocess.Popen(
+            [sys.executable, "-u", script],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            bufsize=1,
             creationflags=CREATE_NEW_PROCESS_GROUP,
         )
+        self.processes[script] = process
+        thread = threading.Thread(target=self._forward_output, args=(script, process), daemon=True)
+        thread.start()
+        self.output_threads[script] = thread
+
+    def _forward_output(self, script, process):
+        name = _script_name(script)
+        for line in process.stdout:
+            print(f"[{name}] {line.rstrip()}")
+        process.stdout.close()
+
+    def _join_output(self, script):
+        thread = self.output_threads.pop(script, None)
+        if thread is not None:
+            thread.join(timeout=1)
 
     def stop(self, script):
         self.restart_counts.pop(script, None)
@@ -86,6 +108,7 @@ class ProcessManager:
             process.wait()
             print(f"[multirun] force killed {_script_name(script)}")
 
+        self._join_output(script)
         print(f"[multirun] stop {_script_name(script)}")
 
     def restart(self, script):
@@ -115,6 +138,7 @@ class ProcessManager:
         print("[multirun] all processes finished")
 
     def _handle_exit(self, script, exit_code):
+        self._join_output(script)
         print(f"[multirun] {_script_name(script)} exited (exit code: {exit_code})")
         del self.processes[script]
 
