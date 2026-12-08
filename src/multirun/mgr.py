@@ -18,21 +18,31 @@ class ProcessManager:
         restart_delay=0,
         max_restarts=0,
         kill_others_on_failure=False,
+        max_concurrent=0,
     ):
         self.scripts = list(scripts)
         self.auto_restart = auto_restart
         self.restart_delay = restart_delay
         self.max_restarts = max_restarts
         self.kill_others_on_failure = kill_others_on_failure
+        self.max_concurrent = max_concurrent
         self.processes = {}
         self.pending_restarts = {}
         self.restart_counts = {}
+        self.queue = []
 
     def start_all(self):
-        for script in self.scripts:
-            self.start(script)
+        if not self.max_concurrent:
+            for script in self.scripts:
+                self.start(script)
+            return
+
+        self.queue = list(self.scripts)
+        self._start_queued()
 
     def start(self, script):
+        if script in self.queue:
+            self.queue.remove(script)
         self.restart_counts.pop(script, None)
         self._spawn(script)
 
@@ -62,7 +72,7 @@ class ProcessManager:
         return process is not None and process.poll() is None
 
     def monitor(self):
-        while self.processes or self.pending_restarts:
+        while self.processes or self.pending_restarts or self.queue:
             for script in list(self.processes):
                 process = self.processes.get(script)
                 if process is None:
@@ -72,8 +82,9 @@ class ProcessManager:
                     self._handle_exit(script, exit_code)
 
             self._start_due_restarts()
+            self._start_queued()
 
-            if self.processes or self.pending_restarts:
+            if self.processes or self.pending_restarts or self.queue:
                 time.sleep(POLL_INTERVAL)
 
         print("[multirun] all processes finished")
@@ -99,8 +110,15 @@ class ProcessManager:
 
     def _stop_others(self):
         self.pending_restarts.clear()
+        self.queue.clear()
         for script in list(self.processes):
             self.stop(script)
+
+    def _start_queued(self):
+        if not self.max_concurrent:
+            return
+        while self.queue and len(self.processes) + len(self.pending_restarts) < self.max_concurrent:
+            self._spawn(self.queue.pop(0))
 
     def _start_due_restarts(self):
         now = time.monotonic()

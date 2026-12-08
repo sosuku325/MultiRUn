@@ -177,6 +177,32 @@ class ProcessManagerTest(unittest.TestCase):
         self.assertEqual(self.manager.pending_restarts, {})
         self.assertIn("exit code: 1", output.getvalue())
 
+    def test_max_concurrent_limits_running_processes(self):
+        scripts = [
+            self.create_script(f"worker{i}.py", "import time\ntime.sleep(0.3)\n")
+            for i in range(3)
+        ]
+        self.manager = ProcessManager(scripts, max_concurrent=2)
+
+        self.manager.start_all()
+
+        self.assertEqual(len(self.manager.processes), 2)
+        self.assertEqual(len(self.manager.queue), 1)
+
+        thread = threading.Thread(target=self.manager.monitor, daemon=True)
+        thread.start()
+
+        max_seen = 0
+        while thread.is_alive():
+            max_seen = max(max_seen, len(self.manager.processes))
+            time.sleep(0.01)
+
+        thread.join(timeout=5)
+
+        self.assertFalse(thread.is_alive())
+        self.assertLessEqual(max_seen, 2)
+        self.assertEqual(self.manager.queue, [])
+
 
 if __name__ == "__main__":
     unittest.main()
