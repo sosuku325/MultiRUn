@@ -115,6 +115,34 @@ class ProcessManagerTest(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertGreaterEqual(len(marker.read_text(encoding="utf-8")), 2)
 
+    def test_auto_restart_waits_for_delay(self):
+        marker = Path(self.temp_dir.name) / "timestamps.txt"
+        script = self.create_script(
+            "delayed.py",
+            "import time\n"
+            f"with open({str(marker)!r}, 'a', encoding='utf-8') as file:\n"
+            "    file.write(f'{time.monotonic()}\\n')\n",
+        )
+        self.manager = ProcessManager([script], auto_restart=True, restart_delay=0.3)
+        self.manager.start_all()
+
+        thread = threading.Thread(target=self.manager.monitor, daemon=True)
+        thread.start()
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if marker.exists() and len(marker.read_text(encoding="utf-8").splitlines()) >= 2:
+                break
+            time.sleep(0.02)
+
+        self.manager.auto_restart = False
+        thread.join(timeout=5)
+
+        self.assertFalse(thread.is_alive())
+        timestamps = [float(line) for line in marker.read_text(encoding="utf-8").splitlines()]
+        self.assertGreaterEqual(len(timestamps), 2)
+        self.assertGreaterEqual(timestamps[1] - timestamps[0], 0.25)
+
 
 if __name__ == "__main__":
     unittest.main()
